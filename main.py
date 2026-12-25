@@ -1,26 +1,31 @@
 import os
-import logging
-from telegram import Update
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, HTTPException
+from telegram import Update, ReplyKeyboardMarkup
 from telegram.ext import (
     Application,
     CommandHandler,
-    ContextTypes
+    MessageHandler,
+    ContextTypes,
+    filters
 )
 
-logging.basicConfig(level=logging.INFO)
-
 TOKEN = os.getenv("BOT_TOKEN")
+URL = os.getenv("RENDER_EXTERNAL_URL")
+
+if not TOKEN or not URL:
+    raise RuntimeError("Не настроены BOT_TOKEN или RENDER_EXTERNAL_URL")
+
+bot = Application.builder().token(TOKEN).build()
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [
-        ["🔥 Выгодные смены"],
-        ["🆕 Новые смены"],
-        ["🏆 ТОП-20 смен"],
-        ["⚙️ Настройки"]
+        ["🔥 Выгодные смены", "🏆 ТОП-20"],
+        ["🆕 Новые смены", "📍 Районы"],
+        ["💰 Настройки оплаты", "⭐ Избранное"]
     ]
-
-    from telegram import ReplyKeyboardMarkup
 
     markup = ReplyKeyboardMarkup(
         keyboard,
@@ -29,42 +34,53 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     await update.message.reply_text(
         "🤖 SHIFT HUNTER SPB\n\n"
-        "Добро пожаловать!\n\n"
-        "Я помогу находить самые выгодные "
-        "подработки в Санкт-Петербурге.\n\n"
-        "Сейчас настраивается система мониторинга.",
+        "Добро пожаловать!\n"
+        "Поиск выгодных подработок Санкт-Петербурга.\n\n"
+        "Выбери нужный раздел:",
         reply_markup=markup
     )
 
 
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Доступные команды:\n"
-        "/start — главное меню\n"
-        "/help — помощь\n"
-        "/status — состояние бота"
+        "Раздел находится в разработке. Скоро здесь появятся смены!"
     )
 
 
-async def status(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🟢 SHIFT HUNTER SPB работает.\n"
-        "Система подключения источников готовится."
+bot.add_handler(CommandHandler("start", start))
+bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu))
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await bot.initialize()
+    await bot.start()
+
+    await bot.bot.set_webhook(
+        url=f"{URL}/telegram"
     )
 
+    yield
 
-def main():
-    if not TOKEN:
-        raise RuntimeError("Не задан BOT_TOKEN")
-
-    app = Application.builder().token(TOKEN).build()
-
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("help", help_command))
-    app.add_handler(CommandHandler("status", status))
-
-    app.run_polling()
+    await bot.bot.delete_webhook()
+    await bot.stop()
+    await bot.shutdown()
 
 
-if __name__ == "__main__":
-    main()
+app = FastAPI(lifespan=lifespan)
+
+
+@app.get("/")
+async def home():
+    return {"status": "SHIFT HUNTER SPB online"}
+
+
+@app.post("/telegram")
+async def telegram_webhook(request: Request):
+    data = await request.json()
+
+    update = Update.de_json(data, bot.bot)
+
+    await bot.process_update(update)
+
+    return {"ok": True}
