@@ -13,7 +13,7 @@ from telegram.ext import (
 
 TOKEN = os.getenv("BOT_TOKEN")
 URL = os.getenv("RENDER_EXTERNAL_URL")
-
+from database import init_db
 if not TOKEN or not URL:
     raise RuntimeError("Не настроены BOT_TOKEN или RENDER_EXTERNAL_URL")
 
@@ -53,6 +53,7 @@ bot.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, menu))
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await init_db()
     await bot.initialize()
     await bot.start()
 
